@@ -1,0 +1,24 @@
+:host {
+  display: block;
+  width: 100%;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.label {
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.active {
+  font-weight: 700;
+  text-decoration: underline;
+  background: var(--mat-sys-secondary-container);
+}
