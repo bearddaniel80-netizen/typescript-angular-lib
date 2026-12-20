@@ -1,24 +1,41 @@
-import { Component, DestroyRef, inject, input, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NgTemplateOutlet } from '@angular/common';
+import {
+  Component,
+  DestroyRef,
+  TemplateRef,
+  contentChild,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { Subscription } from 'rxjs';
-import { ApiService } from '../core/api.service';
-import { MenuMode, MenuModelItem, ResultView, SubmenuItem, TestResults } from '../types';
-import { HtmlFragment } from '../views/html-fragment';
-import { TestResultsView } from '../views/test-results';
 import { CarouselSubmenu } from './carousel-submenu';
-import { TEST_MENU } from './menu-models';
+import { DEFAULT_MENU } from './menu-models';
+import type { MenuMode, MenuModelItem, SubmenuItem } from './menu-models';
 import { buildSubmenuEndpoint } from './submenu-endpoint';
 
+/**
+ * Shared carousel. Each app supplies `./menu-models` and `./submenu-endpoint`
+ * next to this file; results are rendered by the projected `<ng-template>`,
+ * which receives the loaded data as its implicit context:
+ *
+ *   <app-carousel [mode]="mode()">
+ *     <ng-template let-data><my-view [data]="data" /></ng-template>
+ *   </app-carousel>
+ */
 @Component({
   selector: 'app-carousel',
-  imports: [MatButtonModule, MatProgressBarModule, CarouselSubmenu, HtmlFragment, TestResultsView],
+  imports: [NgTemplateOutlet, MatButtonModule, MatProgressBarModule, CarouselSubmenu],
   template: `
     <div class="menu">
       @for (item of menuItems(); track item.id) {
-        <button type="button" [matButton]="activeMenu() === item.id ? 'filled' : 'outlined'"
-                [attr.aria-pressed]="activeMenu() === item.id" (click)="toggle(item)">
+        <button
+          type="button"
+          [matButton]="activeMenu() === item.id ? 'filled' : 'outlined'"
+          [attr.aria-pressed]="activeMenu() === item.id"
+          (click)="toggle(item)"
+        >
           {{ item.label }}
         </button>
       }
@@ -41,27 +58,18 @@ import { buildSubmenuEndpoint } from './submenu-endpoint';
       <p class="error" role="alert">{{ resultError() }}</p>
     }
 
-    @if (html() !== null) {
-      <app-html-fragment [data]="html()!" />
-    }
-    @if (results(); as data) {
-      <app-test-results [data]="data" />
+    @if (result() !== null && template(); as tpl) {
+      <ng-container [ngTemplateOutlet]="tpl" [ngTemplateOutletContext]="{ $implicit: result() }" />
     }
   `,
-  styles: `
-    :host { display: flex; flex-direction: column; gap: 16px; }
-    .menu { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-  `,
+  styleUrl: './carousel.scss',
 })
 export class Carousel {
-  private readonly api = inject(ApiService);
-  private readonly destroyRef = inject(DestroyRef);
-  private menuRequest?: Subscription;
-  private resultRequest?: Subscription;
-
-  readonly menuItems = input<MenuModelItem[]>(TEST_MENU);
+  readonly menuItems = input<MenuModelItem[]>(DEFAULT_MENU);
   readonly mode = input<MenuMode>('default');
-  readonly view = input<ResultView>('table');
+
+  /** Template that renders the selected submenu item's data. */
+  protected readonly template = contentChild(TemplateRef);
 
   protected readonly activeMenu = signal<string | null>(null);
   protected readonly items = signal<SubmenuItem[]>([]);
@@ -69,11 +77,20 @@ export class Carousel {
   protected readonly menuError = signal<string | null>(null);
   protected readonly resultLoading = signal(false);
   protected readonly resultError = signal<string | null>(null);
-  protected readonly html = signal<string | null>(null);
-  protected readonly results = signal<TestResults | null>(null);
+  protected readonly result = signal<unknown>(null);
 
-  protected toggle(menu: MenuModelItem): void {
-    this.menuRequest?.unsubscribe();
+  private menuRequest?: AbortController;
+  private resultRequest?: AbortController;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      this.menuRequest?.abort();
+      this.resultRequest?.abort();
+    });
+  }
+
+  protected async toggle(menu: MenuModelItem): Promise<void> {
+    this.menuRequest?.abort();
 
     if (this.activeMenu() === menu.id) {
       this.activeMenu.set(null);
@@ -85,45 +102,47 @@ export class Carousel {
     this.menuError.set(null);
     this.menuLoading.set(true);
 
-    this.menuRequest = this.api
-      .get<{ result: SubmenuItem[] }>(menu.endpoint)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (data) => {
-          this.items.set(data.result);
-          this.menuLoading.set(false);
-        },
-        error: (err: Error) => {
-          this.menuError.set(err.message);
-          this.menuLoading.set(false);
-        },
-      });
+    const request = (this.menuRequest = new AbortController());
+    try {
+      const data = await this.get<{ result: SubmenuItem[] }>(menu.endpoint, request.signal);
+      this.items.set(data.result);
+    } catch (err) {
+      if (!request.signal.aborted) this.menuError.set(message(err));
+    } finally {
+      if (!request.signal.aborted) this.menuLoading.set(false);
+    }
   }
 
-  protected select(item: SubmenuItem): void {
+  protected async select(item: SubmenuItem): Promise<void> {
     const activeMenu = this.activeMenu();
     if (!activeMenu) return;
 
     // Cancel the previous request so a slow response cannot overwrite a newer one.
-    this.resultRequest?.unsubscribe();
+    this.resultRequest?.abort();
     this.resultError.set(null);
     this.resultLoading.set(true);
 
     const endpoint = buildSubmenuEndpoint({ activeMenu, item, mode: this.mode() });
-
-    this.resultRequest = this.api
-      .get<unknown>(endpoint)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (data) => {
-          if (this.view() === 'html') this.html.set(data as string);
-          else this.results.set(data as TestResults);
-          this.resultLoading.set(false);
-        },
-        error: (err: Error) => {
-          this.resultError.set(err.message);
-          this.resultLoading.set(false);
-        },
-      });
+    const request = (this.resultRequest = new AbortController());
+    try {
+      this.result.set(await this.get<unknown>(endpoint, request.signal));
+    } catch (err) {
+      if (!request.signal.aborted) this.resultError.set(message(err));
+    } finally {
+      if (!request.signal.aborted) this.resultLoading.set(false);
+    }
   }
+
+  /** Parsed JSON or plain text, based on the response content type. */
+  private async get<T>(endpoint: string, signal: AbortSignal): Promise<T> {
+    const response = await fetch(endpoint, { signal });
+    if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+
+    const isJson = response.headers.get('content-type')?.includes('application/json');
+    return (isJson ? await response.json() : await response.text()) as T;
+  }
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }

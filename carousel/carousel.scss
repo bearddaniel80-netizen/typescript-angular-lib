@@ -1,0 +1,25 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.menu {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.center {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+}
+
+.error {
+  padding: 12px 16px;
+  color: var(--mat-sys-on-error-container);
+  background: var(--mat-sys-error-container);
+}

@@ -1,8 +1,9 @@
 import { Component, ElementRef, input, output, viewChild } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { SubmenuItem } from '../types';
+import type { SubmenuItem } from './menu-models';
 
+/** Horizontally scrollable submenu with arrow buttons. */
 @Component({
   selector: 'app-carousel-submenu',
   imports: [MatButtonModule, MatIconModule],
