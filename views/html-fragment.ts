@@ -1,4 +1,4 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { Component, ViewEncapsulation, computed, inject, input } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 
 /**
@@ -8,6 +8,10 @@ import { DomSanitizer } from '@angular/platform-browser';
 @Component({
   selector: 'app-html-fragment',
   template: `<div class="html-fragment" [innerHTML]="safeHtml()"></div>`,
+  styleUrl: './html-fragment.scss',
+  // The injected markup is not part of this component's template,
+  // so its styles must not be encapsulated.
+  encapsulation: ViewEncapsulation.None,
 })
 export class HtmlFragment {
   private readonly sanitizer = inject(DomSanitizer);
